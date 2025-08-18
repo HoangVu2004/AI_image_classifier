@@ -1,53 +1,158 @@
-import tensorflow as tf
-import numpy as np
-import matplotlib.pyplot as plt
+# -*- coding: utf-8 -*-
+# Import các thư viện cần thiết
+import tkinter as tk
+from tkinter import ttk
+from PIL import Image, ImageTk
 import os
-import time
+import numpy as np
+import tensorflow as tf
+import threading
+import queue
 
-from PIL import Image
 from tensorflow.keras.applications import MobileNetV2
 from tensorflow.keras.applications.mobilenet_v2 import preprocess_input, decode_predictions
 from tensorflow.keras.utils import load_img, img_to_array
 
-# Tải mô hình tiền huấn luyện
-model = MobileNetV2(weights='imagenet')
+class MobileNetClassifierGUI:
+    def __init__(self, master):
+        self.master = master
+        self.master.title("MobileNetV2 Image Classifier")
 
-# Tạo thư mục để lưu ảnh đã phân loại
-output_dir = "classified_images"
-os.makedirs(output_dir, exist_ok=True)
+        style = ttk.Style()
+        style.configure("TLabelFrame.Label", font=("Helvetica", 16, "bold"))
+        style.configure("TLabel", font=("Helvetica", 12))
+        style.configure("TButton", font=("Helvetica", 12, "bold"))
 
-# Hàm phân loại ảnh
-def classify_image(img_path):
-    start_time = time.time()
-    img = load_img(img_path, target_size=(224, 224))  # Dùng load_img từ keras.utils
-    x = img_to_array(img)
-    x = np.expand_dims(x, axis=0)
-    x = preprocess_input(x)
+        self.image_dir = "dog"
+        # self.image_dir = "cat"
+        self.image_files = [f for f in os.listdir(self.image_dir) if f.lower().endswith((".jpg", ".jpeg", ".png"))]
+        self.current_image_index = 0
 
-    preds = model.predict(x)
-    decoded = decode_predictions(preds, top=3)[0]
+        self.model = MobileNetV2(weights='imagenet')
+        self.preprocess_input = preprocess_input
+        self.decode_predictions = decode_predictions
 
-    # Hiển thị ảnh và nhãn dự đoán
-    plt.imshow(Image.open(img_path))
-    plt.axis('off')
-    plt.title(f"{decoded[0][1]} ({decoded[0][2]*100:.2f}%)")
-    
-    # Lưu ảnh thay vì hiển thị
-    original_filename = os.path.basename(img_path)
-    new_filename = f"{decoded[0][1]}_{original_filename}"
-    plt.savefig(os.path.join(output_dir, new_filename))
-    plt.close() # Đóng plot để giải phóng bộ nhớ
+        self.result_queue = queue.Queue()
 
-    print("Top 3 nhãn dự đoán:")
-    for i, (imagenet_id, label, prob) in enumerate(decoded):
-        print(f"{i+1}. {label}: {prob*100:.2f}%")
-    
-    end_time = time.time()
-    print(f"Classification time: {end_time - start_time:.2f} seconds")
+        self.create_widgets()
+        self.load_image_and_classify()
+        self.master.after(100, self.process_queue)
 
-# Lặp qua thư mục ảnh
-image_dir = "my_images"
-for file in os.listdir(image_dir):
-    if file.lower().endswith((".jpg", ".jpeg", ".png")):
-        print(f"\nPhân loại ảnh: {file}")
-        classify_image(os.path.join(image_dir, file))
+    def create_widgets(self):
+        main_frame = ttk.Frame(self.master)
+        main_frame.pack(padx=20, pady=20, fill=tk.BOTH, expand=True)
+
+        self.mobilenet_frame = ttk.LabelFrame(main_frame, text="MobileNetV2")
+        self.mobilenet_frame.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
+
+        self.mobilenet_header = ttk.Label(self.mobilenet_frame, text="Đang xử lý...", font=("Helvetica", 18, "bold"), anchor='center')
+        self.mobilenet_header.pack(pady=10, fill=tk.X)
+        self.mobilenet_image_label = ttk.Label(self.mobilenet_frame, anchor='center')
+        self.mobilenet_image_label.pack(pady=10, fill=tk.BOTH, expand=True)
+        self.mobilenet_results_label = ttk.Label(self.mobilenet_frame, text="Top 3 Predictions:\n", justify=tk.LEFT, font=("Helvetica", 14))
+        self.mobilenet_results_label.pack(pady=10, fill=tk.X)
+
+        self.controls_frame = ttk.Frame(self.master)
+        self.controls_frame.pack(pady=20)
+
+        self.prev_button = ttk.Button(self.controls_frame, text="<< Ảnh trước", command=self.prev_image)
+        self.prev_button.grid(row=0, column=0, padx=20)
+
+        self.next_button = ttk.Button(self.controls_frame, text="Ảnh tiếp theo >>", command=self.next_image)
+        self.next_button.grid(row=0, column=1, padx=20)
+
+    def crop_and_resize(self, img, size=(400, 400)):
+        width, height = img.size
+        if width == height:
+            return img.resize(size, Image.LANCZOS)
+        
+        if width > height:
+            left = (width - height) / 2
+            right = (width + height) / 2
+            top = 0
+            bottom = height
+            img = img.crop((left, top, right, bottom))
+        else:
+            left = 0
+            right = width
+            top = (height - width) / 2
+            bottom = (height + width) / 2
+            img = img.crop((left, top, right, bottom))
+            
+        return img.resize(size, Image.LANCZOS)
+
+    def load_image_and_classify(self):
+        if not self.image_files:
+            self.mobilenet_image_label.config(text="Không tìm thấy ảnh.")
+            return
+
+        img_path = os.path.join(self.image_dir, self.image_files[self.current_image_index])
+        
+        img = Image.open(img_path)
+        img_cropped = self.crop_and_resize(img)
+        photo = ImageTk.PhotoImage(img_cropped)
+
+        self.mobilenet_image_label.config(image=photo)
+        self.mobilenet_image_label.image = photo
+
+        self.reset_labels()
+
+        classification_thread = threading.Thread(target=self.classify_image_background, args=(img_path,), daemon=True)
+        classification_thread.start()
+
+    def classify_image_background(self, img_path):
+        try:
+            img = load_img(img_path, target_size=(224, 224))
+            x = img_to_array(img)
+            x = np.expand_dims(x, axis=0)
+            x_preprocessed = self.preprocess_input(x.copy())
+            
+            preds = self.model.predict(x_preprocessed)
+            decoded = self.decode_predictions(preds, top=3)[0]
+
+            self.result_queue.put(('MobileNetV2', decoded))
+        except Exception as e:
+            self.result_queue.put(('error', str(e)))
+
+    def process_queue(self):
+        try:
+            model_name, result = self.result_queue.get_nowait()
+
+            if model_name == 'error':
+                print(f"Lỗi nhận dạng ảnh: {result}")
+                self.mobilenet_header.config(text="Lỗi")
+                return
+
+            header_label = self.mobilenet_header
+            results_label = self.mobilenet_results_label
+
+            top_prediction = result[0]
+            header_label.config(text=f"{top_prediction[1]} ({top_prediction[2]*100:.2f}%)")
+
+            result_text = "Top 3 Predictions:\n"
+            for i, (imagenet_id, label, prob) in enumerate(result):
+                result_text += f"{i+1}. {label}: {prob*100:.2f}%\n"
+            
+            results_label.config(text=result_text)
+
+        except queue.Empty:
+            pass
+        finally:
+            self.master.after(100, self.process_queue)
+
+    def reset_labels(self):
+        self.mobilenet_header.config(text="Đang xử lý...")
+        self.mobilenet_results_label.config(text="Top 3 Predictions:\n")
+
+    def next_image(self):
+        self.current_image_index = (self.current_image_index + 1) % len(self.image_files)
+        self.load_image_and_classify()
+
+    def prev_image(self):
+        self.current_image_index = (self.current_image_index - 1 + len(self.image_files)) % len(self.image_files)
+        self.load_image_and_classify()
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = MobileNetClassifierGUI(root)
+    root.mainloop()
