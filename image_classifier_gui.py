@@ -122,17 +122,41 @@ class ImageClassifierGUI:
         self.mobilenet_results_label = ttk.Label(self.mobilenet_frame, text="Top 3 Predictions:\n", justify=tk.LEFT, font=("Helvetica", 14))
         self.mobilenet_results_label.pack(pady=10, fill=tk.X)
 
-        # --- Frame chứa các nút điều khiển ---
-        self.controls_frame = ttk.Frame(self.master)
-        self.controls_frame.pack(pady=20)
+        # --- Frame chính chứa các controls ---
+        self.bottom_frame = ttk.Frame(self.master)
+        self.bottom_frame.pack(pady=20, fill=tk.X)
+
+        # --- Frame chứa các nút chọn thư mục (bên trái) ---
+        self.directory_frame = ttk.LabelFrame(self.bottom_frame, text="Chọn thư mục ảnh")
+        self.directory_frame.pack(side=tk.LEFT, padx=(0, 20))
+
+        # Nút chuyển sang thư mục chó
+        self.dog_button = ttk.Button(self.directory_frame, text="Chó", command=lambda: self.change_directory("dog"))
+        self.dog_button.grid(row=0, column=0, padx=5, pady=5)
+
+        # Nút chuyển sang thư mục mèo
+        self.cat_button = ttk.Button(self.directory_frame, text="Mèo", command=lambda: self.change_directory("cat"))
+        self.cat_button.grid(row=0, column=1, padx=5, pady=5)
+
+        # Nút chuyển sang thư mục khác
+        self.other_button = ttk.Button(self.directory_frame, text="Khác", command=lambda: self.change_directory("my_images"))
+        self.other_button.grid(row=0, column=2, padx=5, pady=5)
+
+        # Label hiển thị thư mục hiện tại (dưới các nút chọn thư mục)
+        self.current_dir_label = ttk.Label(self.directory_frame, text=f"Thư mục hiện tại: {self.image_dir}", font=("Helvetica", 10, "italic"))
+        self.current_dir_label.grid(row=1, column=0, columnspan=3, pady=(5, 0))
+
+        # --- Frame chứa các nút điều hướng ảnh (bên phải) ---
+        self.controls_frame = ttk.LabelFrame(self.bottom_frame, text="Điều hướng ảnh")
+        self.controls_frame.pack(side=tk.RIGHT, padx=(20, 0))
 
         # Nút "Ảnh trước"
         self.prev_button = ttk.Button(self.controls_frame, text="<< Ảnh trước", command=self.prev_image)
-        self.prev_button.grid(row=0, column=0, padx=20)
+        self.prev_button.grid(row=0, column=0, padx=10, pady=5)
 
         # Nút "Ảnh tiếp theo"
         self.next_button = ttk.Button(self.controls_frame, text="Ảnh tiếp theo >>", command=self.next_image)
-        self.next_button.grid(row=0, column=1, padx=20)
+        self.next_button.grid(row=0, column=1, padx=10, pady=5)
     
     def crop_and_resize(self, img, size=(400, 400)):
         """
@@ -306,6 +330,33 @@ class ImageClassifierGUI:
         self.current_image_index = (self.current_image_index - 1 + len(self.image_files)) % len(self.image_files)
         # Tải ảnh mới và bắt đầu nhận dạng
         self.load_image_and_classify()
+
+    def change_directory(self, new_dir):
+        """
+        Thay đổi thư mục ảnh và cập nhật danh sách ảnh.
+        - new_dir: Tên thư mục mới (dog, cat, my_images)
+        """
+        # Kiểm tra xem thư mục có tồn tại không
+        if not os.path.exists(new_dir):
+            print(f"Thư mục {new_dir} không tồn tại!")
+            return
+            
+        # Cập nhật đường dẫn thư mục
+        self.image_dir = new_dir
+        
+        # Cập nhật danh sách ảnh trong thư mục mới
+        self.image_files = [f for f in os.listdir(self.image_dir) if f.lower().endswith((".jpg", ".jpeg", ".png"))]
+        
+        # Reset chỉ số ảnh về 0
+        self.current_image_index = 0
+        
+        # Cập nhật label hiển thị thư mục hiện tại
+        self.current_dir_label.config(text=f"Thư mục hiện tại: {self.image_dir}")
+        
+        # Tải ảnh đầu tiên của thư mục mới
+        self.load_image_and_classify()
+        
+        print(f"Đã chuyển sang thư mục: {new_dir} với {len(self.image_files)} ảnh")
 
 # --- Điểm khởi chạy của ứng dụng ---
 if __name__ == "__main__":
